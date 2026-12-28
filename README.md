@@ -11,18 +11,18 @@ I've been poking at tech since I was a kid flashing custom ROMs on my old HTC. I
 [hecz.dev](https://hecz.dev) · [About me](https://hecz.dev/about) · [Blog](https://hecz.dev/blog) · [LinkedIn](https://www.linkedin.com/in/h3cz/) · [im@hecz.dev](mailto:im@hecz.dev)
 
 <p align="center">
-  <img src="./assets/terminal.svg" alt="Terminal: IT technician at Hornblower Group, CompTIA Security+, Chicago. Next up: CySA+ or an Azure cert. Side quests: smart glasses, arcade, AI chat, homelab, sleep audio." width="720" />
+  <img src="./assets/terminal.svg" alt="Terminal: IT technician at Hornblower Group, CompTIA Security+. Next up: CySA+ or an Azure cert. Side quests: smart glasses, arcade, AI chat, homelab, sleep audio." width="720" />
 </p>
 
 ## Now playing: Night Shift
 
 <p align="center">
-  <a href="https://hecz.dev/arcade/"><img src="./assets/night-shift.webp" alt="Night Shift gameplay: running along pixel-art Chicago tracks at sunset, then facing a giant cat named Raven" width="600" /></a>
+  <a href="https://hecz.dev/arcade/"><img src="./assets/night-shift.webp" alt="Night Shift gameplay: flying a jetpack over a pixel-art Chicago rail yard at sunset with a small dog alongside, then facing a giant cat named Raven" width="600" /></a>
 </p>
 
 <p align="center">
   A browser game I made about chasing a cat across Chicago.<br>
-  <a href="https://hecz.dev/arcade/"><b>▶ PRESS START</b></a>
+  <a href="https://hecz.dev/arcade/"><b>▶︎ PRESS START</b></a>
 </p>
 
 ## Open source
