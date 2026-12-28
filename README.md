@@ -1,74 +1,36 @@
 <p align="center">
-  <img src="./assets/profile-banner.png" alt="hecz.dev — Developer. Creator. Problem Solver." width="100%" />
+  <a href="https://hecz.dev"><img src="./assets/profile-banner.png" alt="hecz.dev. Developer. Creator. Problem Solver. IT technician and builder in Chicago." width="100%" /></a>
 </p>
 
-<p align="center">
-  <a href="https://hecz.dev"><img alt="hecz.dev" src="https://img.shields.io/badge/hecz.dev-live_site-b7a7ff?style=for-the-badge"></a>
-  <a href="https://h3cz.github.io"><img alt="GitHub Pages" src="https://img.shields.io/badge/github_pages-portfolio-64f4bd?style=for-the-badge"></a>
-  <a href="https://github.com/h3cz/cybersecurity-labs"><img alt="Cybersecurity Labs" src="https://img.shields.io/badge/cybersecurity-labs-7dd3fc?style=for-the-badge"></a>
-  <a href="https://github.com/h3cz/pulse"><img alt="Pulse" src="https://img.shields.io/badge/pulse-open_source-f8fafc?style=for-the-badge"></a>
-</p>
+# Hey, I'm Hecz
 
-<h1 align="center">I'm Hecz</h1>
+I'm an IT technician in Chicago, CompTIA Security+ certified, and I build my own tools, sites and apps the rest of the time.
 
-<p align="center">
-  Cybersecurity student at Per Scholas, builder of practical web tools, and lifelong systems tinkerer.
-  I like turning messy real-world workflows into systems people can actually use.
-</p>
+I've been poking at tech since I was a kid flashing custom ROMs on my old HTC. I spent six years in guest services and sales leadership, retrained in cybersecurity through Per Scholas, and in September 2026 joined Hornblower Group on the IT side.
 
----
+[hecz.dev](https://hecz.dev) · [About me](https://hecz.dev/about) · [Blog](https://hecz.dev/blog) · [LinkedIn](https://www.linkedin.com/in/h3cz/) · [im@hecz.dev](mailto:im@hecz.dev)
 
-## About Me
+## Open source
 
-I am moving from client operations, support, and sales leadership into cybersecurity and secure systems. That shift feels natural to me: I have been jailbreaking, rooting, and poking at phones and consoles since I was a kid — flashing custom ROMs on my old HTC, trying to understand what was happening underneath the interface.
-
-Right now I am focused on building a public body of work that shows how I think: clear READMEs, safe demos, practical tooling, lab notes, and projects that connect security with real users.
-
-## Featured Work
-
-| Project | What It Shows | Links |
-|---|---|---|
-| **Pulse** | Open-source focus and sleep audio app with Web Audio, React, TypeScript, PWA support, media controls, and tested audio math. | [Repo](https://github.com/h3cz/pulse) · [Demo](https://h3cz.github.io/pulse/) |
-| **Tag** | Self-hostable multi-model AI chat with BYOK architecture, Supabase Edge Functions, auth, memory, and public security docs. | [Repo](https://github.com/h3cz/tag) · [Hosted](https://hecz.dev/chat) |
-| **Cybersecurity Labs** | Public learning space for networking, Linux, defensive notes, templates, and safe documentation habits. | [Repo](https://github.com/h3cz/cybersecurity-labs) |
-| **Tandas** | Family savings circle app. The real app stays hosted on Vercel; the public GitHub Pages version is a static showcase mirror. | [Mirror](https://h3cz.github.io/tandas/) |
-| **Hecz HQ** | Personal platform and operating system for projects, writing, AI tools, and security-minded workflows. | [Site](https://hecz.dev) |
-
-## Toolkit
-
-<p>
-  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-0f172a?style=flat-square&logo=typescript">
-  <img alt="React" src="https://img.shields.io/badge/React-0f172a?style=flat-square&logo=react">
-  <img alt="Next.js" src="https://img.shields.io/badge/Next.js-0f172a?style=flat-square&logo=nextdotjs">
-  <img alt="Vite" src="https://img.shields.io/badge/Vite-0f172a?style=flat-square&logo=vite">
-  <img alt="Tailwind CSS" src="https://img.shields.io/badge/Tailwind-0f172a?style=flat-square&logo=tailwindcss">
-  <img alt="Supabase" src="https://img.shields.io/badge/Supabase-0f172a?style=flat-square&logo=supabase">
-  <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-0f172a?style=flat-square&logo=postgresql">
-  <img alt="Vercel" src="https://img.shields.io/badge/Vercel-0f172a?style=flat-square&logo=vercel">
-  <img alt="GitHub Actions" src="https://img.shields.io/badge/GitHub_Actions-0f172a?style=flat-square&logo=githubactions">
-  <img alt="Linux" src="https://img.shields.io/badge/Linux-0f172a?style=flat-square&logo=linux">
-</p>
-
-## What I Am Practicing
-
-| Area | Current Rep |
+| Project | What it is |
 |---|---|
-| Cybersecurity fundamentals | Per Scholas coursework, lab notes, Linux/networking practice |
-| Secure app building | Auth, RLS, edge functions, secrets hygiene, safer public docs |
-| Communication | Case studies, README polish, client-ready summaries |
-| Automation | GitHub Actions, deployment workflows, AI-assisted tooling |
+| [**G2 for T3 Code**](https://github.com/h3cz/t3-g2) | Follow and steer coding agents from Even Realities G2 smart glasses, with live replies and push-to-talk. My fork of [xrehpicx/t3-g2](https://github.com/xrehpicx/t3-g2). |
+| [**Tag**](https://github.com/h3cz/tag) | AI chat in the browser that runs on your own API key or local Ollama. No account or backend needed. |
+| [**Pulse**](https://github.com/h3cz/pulse) | Focus and sleep audio tuned for open-ear and bone-conduction headphones. [Try it](https://h3cz.github.io/pulse/). |
+| [**Govee Cloud Bridge**](https://github.com/h3cz/govee-cloud-bridge) | Controls supported Govee lights from Home Assistant through Govee's cloud, for when your router blocks local control. |
+| [**Ace Your Permit**](https://github.com/h3cz/ace-your-permit) | Illinois permit test prep with streaks, XP and a mascot who explains what you got wrong. [Try it](https://aceyourpermit.com). |
+| [**Cybersecurity Labs**](https://github.com/h3cz/cybersecurity-labs) | Notes and writeups, including [turning a retired NAS into a Proxmox lab](https://github.com/h3cz/cybersecurity-labs/blob/main/writeups/reclaiming-a-retired-nas-proxmox-lab.md). |
 
-## Now
+## Live, with private source
 
-- Building out `cybersecurity-labs` with cleaner writeups and safe screenshots
-- Keeping Pulse and other public tools readable, useful, and easy to inspect
-- Turning real projects into short portfolio case studies
-- Learning the security side deeply enough to explain it simply
+- [**Study**](https://study.hecz.dev): the free cert prep app I built while studying for Security+, so my cohort could prepare with me. An [older version](https://github.com/h3cz/study) is public.
+- [**LuluDesk**](https://luluclaw.com) by Lulu Claw: AI chat for small business websites. Invite only for now, with a demo to try.
+- [**TooFaded**](https://toofaded.com): brand site for a streetwear label, with a showroom and lookbook.
+- [**ColourFX Lab**](https://colourfxlab.com): bilingual site and booking for a Chicago salon.
+- [**Hecz Arcade**](https://hecz.dev/arcade/): browser games set in Chicago.
 
-## Connect
+## What I work with
 
-- Portfolio: [hecz.dev](https://hecz.dev)
-- GitHub Pages: [h3cz.github.io](https://h3cz.github.io)
-- Pulse: [github.com/h3cz/pulse](https://github.com/h3cz/pulse)
-- Cybersecurity Labs: [github.com/h3cz/cybersecurity-labs](https://github.com/h3cz/cybersecurity-labs)
-- Tag: [github.com/h3cz/tag](https://github.com/h3cz/tag)
+**Build:** TypeScript, React, Next.js, Supabase, Postgres, Python<br>
+**Run:** Linux, Docker, Proxmox, Tailscale, Home Assistant, GitHub Actions, Vercel<br>
+**Next up:** CySA+ or an Azure certification
