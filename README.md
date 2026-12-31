@@ -11,7 +11,7 @@ I've been poking at tech since I was a kid flashing custom ROMs on my old HTC. I
 [hecz.dev](https://hecz.dev) · [About me](https://hecz.dev/about) · [Blog](https://hecz.dev/blog) · [LinkedIn](https://www.linkedin.com/in/h3cz/) · [im@hecz.dev](mailto:im@hecz.dev)
 
 <p align="center">
-  <img src="./assets/terminal.svg" alt="Terminal: IT technician at Hornblower Group, CompTIA Security+. Next up: CySA+ or an Azure cert. Side quests: smart glasses, arcade, AI chat, homelab, sleep audio." width="720" />
+  <a href="https://hecz.dev/about"><img src="./assets/hecz-line.svg" alt="Train map of my path. Stops: flashing ROMs on my old HTC, guest services and sales leadership, Per Scholas, Security+, and now IT technician at Hornblower. Next stop: CySA+ or Azure. Side quest line: smart glasses, arcade, AI chat, homelab, sleep audio." width="100%" /></a>
 </p>
 
 ## Now playing: Night Shift
