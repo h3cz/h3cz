@@ -1,0 +1,979 @@
+// The Hecz Line in 3D: a small ray tracer that renders one seamless loop of a
+// train ride through a night-time Chicago. Every building, lamp and reflection
+// is computed per pixel. Only the sign lettering comes from a file (signs.rgb).
+//
+//   hecz_line WIDTH HEIGHT SAMPLES FRAMES FIRST STEP SIGNS OUT_DIR
+//
+// Renders frames FIRST, FIRST+STEP, ... so several copies can share the work.
+namespace hecz_line
+
+// ---------------------------------------------------------------- vectors
+
+@derive(Copy)
+pub struct V { x: f32, y: f32, z: f32 }
+
+@inline fn v(x: f32, y: f32, z: f32) -> V { V { x, y, z } }
+@inline fn add(a: V, b: V) -> V { v(a.x + b.x, a.y + b.y, a.z + b.z) }
+@inline fn sub(a: V, b: V) -> V { v(a.x - b.x, a.y - b.y, a.z - b.z) }
+@inline fn mul(a: V, b: V) -> V { v(a.x * b.x, a.y * b.y, a.z * b.z) }
+@inline fn sc(a: V, k: f32) -> V { v(a.x * k, a.y * k, a.z * k) }
+@inline fn dot(a: V, b: V) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+@inline fn mad(a: V, b: V, k: f32) -> V { v(a.x + b.x * k, a.y + b.y * k, a.z + b.z * k) }
+@inline fn mix(a: V, b: V, k: f32) -> V { mad(sc(a, 1.0 - k), b, k) }
+fn norm(a: V) -> V { sc(a, 1.0 / std.f32.sqrt(dot(a, a))) }
+fn cross(a: V, b: V) -> V { v(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
+@inline fn sat(x: f32) -> f32 { if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x } }
+@inline fn mx(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+@inline fn mn(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+fn step(a: f32, b: f32, x: f32) -> f32 {
+    let t = sat((x - a) / (b - a))
+    t * t * (3.0 - 2.0 * t)
+}
+@inline fn fr(x: f32) -> f32 { x - std.f32.floor(x) }
+
+// ----------------------------------------------------------------- hashes
+
+@overflow(wrap)
+fn hash_u(a: i32, b: i32, c: u32) -> u32 {
+    let h: u32 = a.to_u32() * 374761393u32 + b.to_u32() * 668265263u32 + c * 2246822519u32
+    h = (h ^ (h >> 13u32)) * 1274126177u32
+    h = (h ^ (h >> 15u32)) * 2654435761u32
+    h ^ (h >> 16u32)
+}
+@inline fn hash(a: i32, b: i32, c: u32) -> f32 { (hash_u(a, b, c) >> 8u32).to_f32() / 16777216.0 }
+
+fn noise(x: f32, y: f32, s: u32) -> f32 {
+    let fx = std.f32.floor(x)
+    let fy = std.f32.floor(y)
+    let i = fx.to_i32()
+    let j = fy.to_i32()
+    let u = x - fx
+    let w = y - fy
+    let u2 = u * u * (3.0 - 2.0 * u)
+    let w2 = w * w * (3.0 - 2.0 * w)
+    let a = hash(i, j, s) * (1.0 - u2) + hash(i + 1, j, s) * u2
+    let b = hash(i, j + 1, s) * (1.0 - u2) + hash(i + 1, j + 1, s) * u2
+    a * (1.0 - w2) + b * w2
+}
+fn fbm(x: f32, y: f32, s: u32) -> f32 {
+    noise(x, y, s) * 0.55 + noise(x * 2.1, y * 2.1, s + 1) * 0.28 + noise(x * 4.3, y * 4.3, s + 2) * 0.17
+}
+
+// ------------------------------------------------------------------ world
+
+// One loop of the city is LOOP units long and then repeats, so the last frame
+// runs straight into the first.
+pub const LOOP: f32 = 288.0
+const STOP: f32 = 48.0
+const CX: f32 = 11.0
+const CZ: f32 = 16.0
+const DECK: f32 = 6.0
+const FAR: f32 = 340.0
+const MISS: f32 = 1000000.0
+const PI: f32 = 3.14159265
+
+const GROUND: u32 = 1
+const WALL: u32 = 2
+const ROOF: u32 = 3
+const TRACK: u32 = 4
+const STEEL: u32 = 5
+const LAMP: u32 = 6
+const SIGN: u32 = 7
+const NEON: u32 = 8
+const TRAIN: u32 = 9
+const CAR: u32 = 10
+const TANK: u32 = 11
+const RAIL: u32 = 12
+
+@derive(Copy)
+pub struct Moment { cam: V, right: V, up: V, fwd: V, train: f32, other: f32, north: f32, south: f32 }
+
+@derive(Copy)
+pub struct Hit { t: f32, n: V, m: u32, id: u32, lo: V, hi: V }
+
+// The ride slows down in front of each station sign and speeds up in between.
+fn ride(t: f32) -> f32 {
+    let u = t * 6.0
+    STOP * (u - 0.8 / (2.0 * PI) * std.f32.sin(2.0 * PI * u)) + 0.5
+}
+
+pub fn moment(t: f32) -> Moment {
+    let w = 2.0 * PI * t
+    let z = ride(t)
+    let cam = v(0.9 + 3.3 * std.f32.sin(w * 2.0 + 0.6), 11.1 + 0.55 * std.f32.sin(w * 3.0), z)
+    let aim = v(0.9 + 0.5 * std.f32.sin(w * 2.0 + 1.5), 11.35 + 0.35 * std.f32.cos(w * 3.0), z + 30.0)
+    let fwd = norm(sub(aim, cam))
+    let roll = 0.022 * std.f32.sin(w * 2.0 + 2.2)
+    let right = norm(cross(v(roll, 1.0, 0.0), fwd))
+    let up = cross(fwd, right)
+    Moment {
+        cam, right, up, fwd,
+        train: z + 13.0 + 1.2 * std.f32.sin(w * 3.0),
+        other: 250.0 - LOOP * t,
+        north: 2.0 * LOOP * t,
+        south: 0.0 - LOOP * t,
+    }
+}
+
+@inline fn slab(ro: V, inv: V, lo: V, hi: V) -> f32 {
+    let ax = (lo.x - ro.x) * inv.x
+    let bx = (hi.x - ro.x) * inv.x
+    let ay = (lo.y - ro.y) * inv.y
+    let by = (hi.y - ro.y) * inv.y
+    let az = (lo.z - ro.z) * inv.z
+    let bz = (hi.z - ro.z) * inv.z
+    let near = mx(mx(mn(ax, bx), mn(ay, by)), mn(az, bz))
+    let far = mn(mn(mx(ax, bx), mx(ay, by)), mx(az, bz))
+    if near < far && near > 0.001 { near } else { MISS }
+}
+
+fn face(p: V, lo: V, hi: V, rd: V) -> V {
+    let c = sc(add(lo, hi), 0.5)
+    let e = sc(sub(hi, lo), 0.5)
+    let dx = std.f32.abs(std.f32.abs(p.x - c.x) - e.x)
+    let dy = std.f32.abs(std.f32.abs(p.y - c.y) - e.y)
+    let dz = std.f32.abs(std.f32.abs(p.z - c.z) - e.z)
+    if dx < dy && dx < dz { v(if rd.x > 0.0 { -1.0 } else { 1.0 }, 0.0, 0.0) }
+    else if dy < dz { v(0.0, if rd.y > 0.0 { -1.0 } else { 1.0 }, 0.0) }
+    else { v(0.0, 0.0, if rd.z > 0.0 { -1.0 } else { 1.0 }) }
+}
+
+@inline fn try_box(mut h: Hit, ro: V, inv: V, lo: V, hi: V, m: u32, id: u32) {
+    let t = slab(ro, inv, lo, hi)
+    if t < h.t {
+        h.t = t
+        h.m = m
+        h.id = id
+        h.lo = lo
+        h.hi = hi
+    }
+}
+
+@inline fn wrap18(i: i32) -> i32 {
+    let m = i % 18
+    if m < 0 { m + 18 } else { m }
+}
+
+// Buildings: one per grid cell. Low brick blocks face the tracks and towers
+// rise behind them. Some get a setback, some a rooftop water tank.
+fn height(col: i32, iz: i32) -> f32 {
+    let row = if col < 0 { -1 - col } else { col }
+    let r = hash(col, iz, 1)
+    if row == 1 { if hash(col, iz, 9) < 0.1 { 5.0 } else { 11.0 + 11.0 * r } }
+    else if row == 2 { 16.0 + 15.0 * r }
+    else if row < 5 { 20.0 + 24.0 * r }
+    else { 24.0 + 50.0 * r * r }
+}
+
+fn city(mut h: Hit, ro: V, rd: V, inv: V) {
+    let ix = std.f32.floor(ro.x / CX).to_i32()
+    let iz = std.f32.floor(ro.z / CZ).to_i32()
+    let sx: i32 = if rd.x > 0.0 { 1 } else { -1 }
+    let sz: i32 = if rd.z > 0.0 { 1 } else { -1 }
+    let dx = CX * std.f32.abs(inv.x)
+    let dz = CZ * std.f32.abs(inv.z)
+    let tx = ((if sx > 0 { (ix + 1).to_f32() } else { ix.to_f32() }) * CX - ro.x) * inv.x
+    let tz = ((if sz > 0 { (iz + 1).to_f32() } else { iz.to_f32() }) * CZ - ro.z) * inv.z
+    let t: f32 = 0.0
+    for _n in 0..64u32 {
+        if t > h.t || t > FAR || ix > 9 || ix < -10 { return }
+        if ro.y + rd.y * t > 90.0 && rd.y > 0.0 { return }
+        if ix > 0 || ix < -1 {
+            let k = wrap18(iz)
+            let tall = height(ix, k)
+            let row = if ix < 0 { -1 - ix } else { ix }
+            let gap: f32 = if row == 1 { 0.12 } else { 0.9 }
+            let x0 = ix.to_f32() * CX
+            let z0 = iz.to_f32() * CZ
+            let front: f32 = if row == 1 { 0.0 } else { gap }
+            let id = hash_u(ix, k, 77)
+            let low = ro.y + rd.y * (if rd.y < 0.0 { mn(tx, tz) } else { t })
+            if low < tall + 15.0 {
+                let lo = v(x0 + front, 0.0, z0 + gap)
+                let hi = v(x0 + CX - front, tall, z0 + CZ - gap)
+                try_box(mut h, ro, inv, lo, hi, WALL, id)
+                if row > 1 && hash(ix, k, 3) > 0.45 {
+                    let more = 4.0 + 5.0 * hash(ix, k, 4)
+                    try_box(mut h, ro, inv, v(lo.x + 2.0, tall, lo.z + 2.6), v(hi.x - 2.0, tall + more, hi.z - 2.6), WALL, id + 1)
+                } else if row == 1 && hash(ix, k, 5) > 0.5 {
+                    tank(mut h, ro, rd, v(x0 + CX * 0.5, tall + 1.3, z0 + 4.0 + 8.0 * hash(ix, k, 6)))
+                }
+            }
+        }
+        if tx < tz { t = tx
+            tx += dx
+            ix += sx
+        } else { t = tz
+            tz += dz
+            iz += sz
+        }
+    }
+}
+
+fn tank(mut h: Hit, ro: V, rd: V, base: V) {
+    let r: f32 = 1.7
+    let tall: f32 = 3.2
+    let ox = ro.x - base.x
+    let oz = ro.z - base.z
+    let a = rd.x * rd.x + rd.z * rd.z
+    let b = ox * rd.x + oz * rd.z
+    let c = ox * ox + oz * oz - r * r
+    let d = b * b - a * c
+    if d > 0.0 {
+        let t = (0.0 - b - std.f32.sqrt(d)) / a
+        let y = ro.y + rd.y * t - base.y
+        if t > 0.001 && t < h.t && y > 0.0 && y < tall {
+            h.t = t
+            h.m = TANK
+            h.n = v((ox + rd.x * t) / r, 0.0, (oz + rd.z * t) / r)
+            h.lo = base
+        }
+    }
+    // Cone roof.
+    let k = r * 1.12 / 1.5
+    let oy = base.y + tall + 1.5 - ro.y
+    let a2 = a - k * k * rd.y * rd.y
+    let b2 = b + k * k * oy * rd.y
+    let c2 = ox * ox + oz * oz - k * k * oy * oy
+    let d2 = b2 * b2 - a2 * c2
+    if d2 > 0.0 && std.f32.abs(a2) > 0.00001 {
+        let t = (0.0 - b2 - std.f32.sqrt(d2)) / a2
+        let y = oy - rd.y * t
+        if t > 0.001 && t < h.t && y > 0.0 && y < 1.5 {
+            h.t = t
+            h.m = TANK
+            h.n = norm(v(ox + rd.x * t, k * k * y, oz + rd.z * t))
+            h.lo = base
+        }
+    }
+}
+
+fn train_cars(mut h: Hit, ro: V, inv: V, x: f32, z: f32, id: u32) {
+    let shell = slab(ro, inv, v(x - 1.45, DECK, z), v(x + 1.45, DECK + 3.9, z + 60.0))
+    if shell > h.t { return }
+    for i in 0..4u32 {
+        let z0 = z + i.to_f32() * 15.0
+        try_box(mut h, ro, inv, v(x - 1.4, DECK + 0.55, z0), v(x + 1.4, DECK + 3.6, z0 + 14.4), TRAIN, id + i)
+        try_box(mut h, ro, inv, v(x - 0.8, DECK + 3.6, z0 + 2.0), v(x + 0.8, DECK + 3.88, z0 + 5.6), STEEL, 0)
+        try_box(mut h, ro, inv, v(x - 0.8, DECK + 3.6, z0 + 8.8), v(x + 0.8, DECK + 3.88, z0 + 12.4), STEEL, 0)
+        try_box(mut h, ro, inv, v(x - 1.0, DECK + 0.1, z0 + 1.0), v(x + 1.0, DECK + 0.55, z0 + 13.4), STEEL, 1)
+    }
+}
+
+fn car_at(mut h: Hit, ro: V, inv: V, x: f32, z: f32, id: u32) {
+    try_box(mut h, ro, inv, v(x - 0.95, 0.3, z), v(x + 0.95, 1.0, z + 4.3), CAR, id)
+    try_box(mut h, ro, inv, v(x - 0.8, 1.0, z + 0.9), v(x + 0.8, 1.55, z + 3.2), CAR, id + 1000)
+}
+
+// Everything between the two rows of buildings.
+fn street(mut h: Hit, ro: V, rd: V, inv: V, m: Moment) {
+    try_box(mut h, ro, inv, v(-4.3, DECK - 0.35, ro.z - 400.0), v(4.3, DECK, ro.z + 400.0), TRACK, 0)
+    try_box(mut h, ro, inv, v(-4.75, DECK - 0.9, ro.z - 400.0), v(-4.3, DECK + 0.25, ro.z + 400.0), STEEL, 2)
+    try_box(mut h, ro, inv, v(4.3, DECK - 0.9, ro.z - 400.0), v(4.75, DECK + 0.25, ro.z + 400.0), STEEL, 2)
+    for i in 0..4u32 {
+        let x = -2.8 + i.to_f32() * 1.5 + (if i > 1 { 1.1 } else { 0.0 })
+        try_box(mut h, ro, inv, v(x - 0.06, DECK, ro.z - 400.0), v(x + 0.06, DECK + 0.17, ro.z + 400.0), RAIL, 0)
+    }
+    train_cars(mut h, ro, inv, 2.05, m.train, 0)
+    // The other train runs against us. Show whichever copies are near.
+    let o = m.other
+    let k = std.f32.floor((ro.z - o) / LOOP)
+    train_cars(mut h, ro, inv, -2.05, o + k * LOOP, 10)
+    train_cars(mut h, ro, inv, -2.05, o + (k + 1.0) * LOOP, 10)
+
+    // Clip to the street, then walk its bays.
+    let t0 = mx(mn((-10.9 - ro.x) * inv.x, (10.9 - ro.x) * inv.x), 0.0)
+    let t1 = mn(mx((-10.9 - ro.x) * inv.x, (10.9 - ro.x) * inv.x), mn(h.t, FAR))
+    if rd.y > 0.0 { t1 = mn(t1, (17.2 - ro.y) * inv.y) }
+    if t1 <= t0 { return }
+    let za = ro.z + rd.z * t0
+    let zb = ro.z + rd.z * t1
+    let bay = std.f32.floor(za / CZ).to_i32()
+    let end = std.f32.floor(zb / CZ).to_i32()
+    let way: i32 = if end >= bay { 1 } else { -1 }
+    for _n in 0..26u32 {
+        let z = bay.to_f32() * CZ
+        let bayt = mn(z * inv.z - ro.z * inv.z, (z + CZ) * inv.z - ro.z * inv.z)
+        if bayt > h.t { return }
+        // Column pair, cross girder and lamp posts.
+        try_box(mut h, ro, inv, v(-5.2, 0.0, z + 7.7), v(-4.8, DECK - 0.5, z + 8.3), STEEL, 3)
+        try_box(mut h, ro, inv, v(4.8, 0.0, z + 7.7), v(5.2, DECK - 0.5, z + 8.3), STEEL, 3)
+        try_box(mut h, ro, inv, v(-5.2, DECK - 1.2, z + 7.7), v(5.2, DECK - 0.5, z + 8.3), STEEL, 3)
+        for s in 0..2u32 {
+            let x: f32 = if s == 0 { -5.0 } else { 5.0 }
+            try_box(mut h, ro, inv, v(x - 0.07, DECK, z + 7.93), v(x + 0.07, DECK + 2.9, z + 8.07), STEEL, 4)
+            try_box(mut h, ro, inv, v(x - 0.3, DECK + 2.9, z + 7.7), v(x + 0.3, DECK + 3.25, z + 8.3), LAMP, 0)
+        }
+        let k = wrap18(bay)
+        let stop = (k / 3).to_u32()
+        let part = k % 3
+        if part == 1 {
+            // Station gantry: z + 8 is 24 units into the block.
+            let g = z + 8.0
+            try_box(mut h, ro, inv, v(-6.0, 12.75, g - 0.16), v(6.0, 16.5, g + 0.16), SIGN, stop)
+            try_box(mut h, ro, inv, v(-6.5, 5.0, g - 0.2), v(-6.1, 17.0, g + 0.2), STEEL, 5)
+            try_box(mut h, ro, inv, v(6.1, 5.0, g - 0.2), v(6.5, 17.0, g + 0.2), STEEL, 5)
+            try_box(mut h, ro, inv, v(-6.5, 16.55, g - 0.25), v(6.5, 16.95, g + 0.25), STEEL, 5)
+        }
+        if part == 1 && stop < 5 {
+            let g = z + 5.0
+            let x: f32 = if stop % 2 == 0 { 8.35 } else { -8.35 }
+            try_box(mut h, ro, inv, v(x - 2.4, 9.9, g - 0.14), v(x + 2.4, 11.4, g + 0.14), NEON, 6 + stop)
+        }
+        if bay == end { break }
+        bay += way
+    }
+
+    // Traffic. Twelve slots a lane, some of them empty.
+    if ro.y + rd.y * t1 < 1.7 || ro.y < 1.7 {
+        lanes(mut h, ro, rd, inv, 7.9, m.north, 300)
+        lanes(mut h, ro, rd, inv, -7.9, m.south, 400)
+    }
+}
+
+fn lanes(mut h: Hit, ro: V, rd: V, inv: V, x: f32, shift: f32, id: u32) {
+    let ta = mn((x - 1.0 - ro.x) * inv.x, (x + 1.0 - ro.x) * inv.x)
+    let tb = mx((x - 1.0 - ro.x) * inv.x, (x + 1.0 - ro.x) * inv.x)
+    let yt = (1.6 - ro.y) * inv.y
+    let yg = (0.2 - ro.y) * inv.y
+    let t0 = mx(mx(ta, mn(yt, yg)), 0.0)
+    let t1 = mn(mn(tb, mx(yt, yg)), h.t)
+    if t1 < t0 { return }
+    let a = mn(ro.z + rd.z * t0, ro.z + rd.z * t1) - shift
+    let b = mx(ro.z + rd.z * t0, ro.z + rd.z * t1) - shift
+    let i = std.f32.floor((a - 5.0) / 24.0).to_i32()
+    let j = std.f32.floor(b / 24.0).to_i32()
+    for _n in 0..6u32 {
+        if i > j { return }
+        let slot = i % 12
+        if slot < 0 { slot += 12 }
+        if hash(slot, id.to_i32(), 12) > 0.35 {
+            car_at(mut h, ro, inv, x, i.to_f32() * 24.0 + shift + 14.0 * hash(slot, id.to_i32(), 13), id + slot.to_u32())
+        }
+        i += 1
+    }
+}
+
+fn trace(ro: V, rd: V, m: Moment) -> Hit {
+    let inv = v(1.0 / rd.x, 1.0 / rd.y, 1.0 / rd.z)
+    let z = v(0.0, 0.0, 0.0)
+    let h = Hit { t: MISS, n: z, m: 0, id: 0, lo: z, hi: z }
+    if rd.y < 0.0 {
+        let t = (0.0 - ro.y) * inv.y
+        if t < FAR {
+            h.t = t
+            h.m = GROUND
+            h.n = v(0.0, 1.0, 0.0)
+        }
+    }
+    street(mut h, ro, rd, inv, m)
+    city(mut h, ro, rd, inv)
+    if h.m != 0 && h.m != GROUND && h.m != TANK { h.n = face(mad(ro, rd, h.t), h.lo, h.hi, rd) }
+    h
+}
+
+// --------------------------------------------------------------- lighting
+
+const WARM: V = V { x: 1.0, y: 0.66, z: 0.34 }
+
+fn sign_color(stop: u32) -> V {
+    if stop == 4 { v(0.15, 0.7, 1.0) } else if stop == 5 { v(1.0, 0.07, 0.12) } else { v(0.55, 0.25, 1.0) }
+}
+fn neon_color(i: u32) -> V {
+    match i {
+        6 => v(0.1, 0.85, 1.0),
+        7 => v(1.0, 0.15, 0.6),
+        8 => v(0.2, 1.0, 0.4),
+        9 => v(1.0, 0.5, 0.15),
+        _ => v(0.5, 0.35, 1.0),
+    }
+}
+
+fn point(p: V, n: V, l: V, c: V, k: f32) -> V {
+    let d = sub(l, p)
+    let q = dot(d, d) + 0.6
+    let inv = 1.0 / std.f32.sqrt(q)
+    let f = mx(dot(d, n) * inv * 0.85 + 0.15, 0.0) * k / q
+    sc(c, f)
+}
+
+// Lamps, station signs, side signs and train lights near p.
+fn lights(p: V, n: V, m: Moment) -> V {
+    let c = mad(v(0.010, 0.007, 0.028), v(0.018, 0.012, 0.045), n.y * 0.5 + 0.5)
+    let bay = std.f32.floor(p.z / CZ).to_i32()
+    for i in 0..3u32 {
+        let b = bay + i.to_i32() - 1
+        let z = b.to_f32() * CZ + 8.0
+        c = add(c, point(p, n, v(-5.0, DECK + 2.7, z), WARM, 7.0))
+        c = add(c, point(p, n, v(5.0, DECK + 2.7, z), WARM, 7.0))
+        let k = wrap18(b)
+        if k % 3 == 1 {
+            let s = (k / 3).to_u32()
+            c = add(c, point(p, n, v(0.0, 14.0, z - 1.5), sign_color(s), 20.0))
+            if s < 5 { c = add(c, point(p, n, v(if s % 2 == 0 { 8.3 } else { -8.3 }, 10.7, z - 4.0), neon_color(6 + s), 16.0)) }
+        }
+        // Shop windows at street level.
+        let g: V = if hash(k, 0, 31) > 0.5 { v(1.0, 0.25, 0.65) } else { v(0.15, 0.7, 1.0) }
+        c = add(c, point(p, n, v(10.2, 2.2, z - 3.0), g, 5.0))
+        let g2: V = if hash(k, 1, 31) > 0.5 { v(1.0, 0.25, 0.65) } else { v(0.2, 0.6, 1.0) }
+        c = add(c, point(p, n, v(-10.2, 2.2, z + 2.0), g2, 5.0))
+    }
+    // Cabin light and the lamps of our train.
+    let tz = std.f32.clamp(p.z, m.train, m.train + 60.0)
+    c = add(c, point(p, n, v(2.05, DECK + 2.0, tz), v(0.8, 0.6, 1.0), 2.6))
+    c = add(c, point(p, n, v(2.05, DECK + 1.2, m.train - 1.0), v(1.0, 0.03, 0.05), 1.1))
+    c = add(c, point(p, n, v(2.05, DECK + 1.6, m.train + 66.0), v(1.0, 0.9, 0.7), 40.0))
+    c
+}
+
+const SHADE: V = V { x: 0.017, y: 0.008, z: 0.045 }
+
+fn star(x: f32, y: f32, r: f32) -> f32 {
+    // Six points: fold the plane into one 60 degree wedge, then one edge test.
+    let a = std.f32.atan2(x, y)
+    let w = PI / 3.0
+    let q = std.f32.abs(a - w * std.f32.floor(a / w + 0.5))
+    let d = std.f32.sqrt(x * x + y * y) / r
+    let px = d * std.f32.sin(q)
+    let py = d * std.f32.cos(q)
+    // Edge from the tip (0, 1) to the inner corner.
+    let ix = 0.5 * 0.5
+    let iy = 0.5 * 0.866
+    (px * (1.0 - iy) - (1.0 - py) * ix) / std.f32.sqrt(ix * ix + (1.0 - iy) * (1.0 - iy))
+}
+
+// Each arm of the star is a ridge: one slope catches the light, one does not.
+fn facet(x: f32, y: f32) -> f32 {
+    let half = PI / 6.0
+    let a = std.f32.atan2(x, y) / half
+    let i = std.f32.floor(a)
+    let mid = (i + 0.5) * half
+    let way: f32 = if i.to_i32() % 2 == 0 { 1.0 } else { -1.0 }
+    let side = mid + way * PI * 0.5
+    0.72 + 0.5 * (0.0 - std.f32.sin(side) * 0.6 + std.f32.cos(side) * 0.8)
+}
+
+// A distant skyline, painted on the sky at infinity so it never gets closer.
+fn skyline(a: f32, e: f32) -> V {
+    let c = v(0.0, 0.0, -1.0)
+    for layer in 0..2u32 {
+        let w: f32 = if layer == 0 { 0.021 } else { 0.03 }
+        let i = std.f32.floor(a / w).to_i32()
+        let top = 0.02 + (0.045 + 0.03 * (1.0 - layer.to_f32())) * hash(i, 5, 60 + layer) * std.f32.exp(0.0 - a * a * 9.0)
+        // Willis Tower: stacked tubes and twin antennas.
+        let d = a + 0.085
+        if layer == 0 {
+            if std.f32.abs(d) < 0.026 { top = 0.115 }
+            if std.f32.abs(d + 0.004) < 0.018 { top = 0.15 }
+            if std.f32.abs(d) < 0.011 { top = 0.182 }
+            if std.f32.abs(std.f32.abs(d) - 0.0055) < 0.0011 { top = 0.235 }
+            // John Hancock: a taper with two masts.
+            let j = a - 0.1
+            let half = 0.027 - 0.075 * mx(e, 0.0)
+            if std.f32.abs(j) < half && e < 0.15 { top = 0.15 }
+            if std.f32.abs(std.f32.abs(j) - 0.007) < 0.0011 { top = 0.2 }
+        }
+        if e < top {
+            let k: f32 = if layer == 0 { 0.5 } else { 1.0 }
+            c = sc(v(0.05, 0.016, 0.11), k)
+            let wu = std.f32.floor(a / 0.0034).to_i32()
+            let wv = std.f32.floor(e / 0.0046).to_i32()
+            if hash(wu, wv, 70 + layer) > 0.7 && fr(a / 0.0034) < 0.62 && fr(e / 0.0046) < 0.62 && top - e > 0.004 && top < 0.184 {
+                c = sc(v(1.0, 0.62, 0.34), 0.25 + 0.5 * hash(wv, wu, 71))
+            }
+        }
+    }
+    c
+}
+
+const STAR: f32 = 0.036
+// Where star i sits: angle left or right of straight ahead, and height.
+fn star_at(i: u32) -> (f32, f32) {
+    let k = i.to_f32() - 1.5
+    (k * 0.076, 0.296 - 0.009 * k * k)
+}
+
+fn sky(rd: V) -> V {
+    let e = rd.y
+    let a = std.f32.atan2(rd.x, rd.z)
+    let up = sat(e)
+    let c = mix(v(0.34, 0.06, 0.34), v(0.02, 0.009, 0.07), step(0.0, 0.3, e))
+    c = mix(c, v(0.008, 0.007, 0.03), step(0.2, 0.9, up))
+    let cloud = fbm(a * 5.0 + 3.0, e * 15.0, 40)
+    c = mad(c, v(0.07, 0.016, 0.12), step(0.42, 0.85, cloud) * (1.0 - step(0.1, 0.6, e)))
+    if rd.z > 0.0 {
+        let s = skyline(a / 1.15, e / 1.15)
+        if s.z >= 0.0 { c = mix(s, c, 0.12) }
+        // The four stars of the Chicago flag.
+        for i in 0..4u32 {
+            let (sa, se) = star_at(i)
+            let u = a - sa
+            let w = e - se
+            let d = star(u, w, STAR)
+            if d < 0.0 { c = mix(c, sc(v(1.0, 0.012, 0.03), facet(u, w)), sat(0.0 - d * 45.0)) }
+            let q = (u * u + w * w) / 0.0016
+            c = mad(c, v(0.7, 0.01, 0.04), 0.1 / (0.7 + q))
+        }
+    }
+    c
+}
+
+fn haze(c: V, rd: V, t: f32) -> V {
+    let f = 1.0 - std.f32.exp(0.0 - t * 0.0046)
+    let center = sat(rd.z)
+    let glow = center * center * center * center
+    let fog = mix(SHADE, v(0.13, 0.024, 0.2), glow * (1.0 - step(0.0, 0.45, rd.y)))
+    mix(c, fog, f)
+}
+
+fn texture(tex: [u8], id: u32, u: f32, w: f32) -> V {
+    let x = std.f32.clamp(u * 1024.0 - 0.5, 0.0, 1022.0)
+    let y = std.f32.clamp(w * 320.0 - 0.5, 0.0, 318.0)
+    let fx = std.f32.floor(x)
+    let fy = std.f32.floor(y)
+    let at = (id.to_u64() * 320 + fy.to_u64()) * 1024 + fx.to_u64()
+    let a = mix(texel(tex, at), texel(tex, at + 1), x - fx)
+    let b = mix(texel(tex, at + 1024), texel(tex, at + 1025), x - fx)
+    mix(a, b, y - fy)
+}
+fn texel(tex: [u8], i: u64) -> V {
+    let r = tex[i * 3].to_f32() / 255.0
+    let g = tex[i * 3 + 1].to_f32() / 255.0
+    let b = tex[i * 3 + 2].to_f32() / 255.0
+    v(r * r, g * g, b * b)
+}
+
+// ---------------------------------------------------------------- surfaces
+
+// The brick blocks right beside the tracks.
+fn low_block(h: Hit) -> bool { h.lo.y < 1.0 && std.f32.abs(h.lo.x + h.hi.x) < 34.0 }
+
+fn wall(h: Hit, p: V, rd: V, m: Moment, lit: V) -> V {
+    let seed = h.id.to_i32()
+    let r = hash(seed, 1, 50)
+    let side = std.f32.abs(h.n.x) > 0.5
+    let u = if side { p.z - h.lo.z } else { p.x - h.lo.x }
+    let wide = if side { h.hi.z - h.lo.z } else { h.hi.x - h.lo.x }
+    let y = p.y - h.lo.y
+    let tall = h.hi.y - h.lo.y
+    let low = low_block(h)
+    let base = if r < 0.35 { v(0.2, 0.1, 0.15) } else if r < 0.7 { v(0.1, 0.07, 0.2) } else { v(0.07, 0.09, 0.2) }
+    if low { base = mix(base, v(0.3, 0.13, 0.13), 0.55) }
+
+    // Neon trim along some roof lines.
+    if tall - y < 0.22 && hash(seed, 2, 51) > 0.62 {
+        let c = if hash(seed, 3, 51) > 0.5 { v(1.0, 0.2, 0.75) } else { v(0.15, 0.8, 1.0) }
+        return sc(c, 1.5)
+    }
+    // Shop fronts.
+    if low && side && y < 3.6 {
+        let n = std.f32.floor(u / 4.0)
+        let f = fr(u / 4.0)
+        let k = hash(seed, n.to_i32(), 52)
+        let c = if k < 0.3 { v(1.0, 0.25, 0.6) } else if k < 0.6 { v(0.2, 0.7, 1.0) } else { v(1.0, 0.7, 0.4) }
+        if y > 2.7 && y < 3.3 { return sc(c, 1.25) }
+        if y > 0.5 && y < 2.6 && f > 0.07 && f < 0.93 {
+            return sc(mix(c, v(1.0, 0.75, 0.5), 0.5), 0.3 + 0.35 * noise(u * 2.0, y * 2.0, 53))
+        }
+        return mul(base, lit)
+    }
+    let cw = 1.5 + 1.1 * hash(seed, 4, 51)
+    let n = std.f32.floor(wide / cw + 0.5)
+    cw = wide / n
+    let ch: f32 = 2.7 + 0.8 * hash(seed, 5, 51)
+    let gx = u / cw
+    let gy = (y - (if low { 3.9 } else { 0.5 })) / ch
+    let fx = fr(gx)
+    let fy = fr(gy)
+    let glass = r > 0.7 && !low
+    let mxg: f32 = if glass { 0.07 } else { 0.24 }
+    let inside = fx > mxg && fx < 1.0 - mxg && fy > 0.2 && fy < (if glass { 0.94 } else { 0.8 }) && gy > 0.0 && tall - y > 1.1
+    if !inside {
+        let k: f32 = 0.78 + 0.34 * noise(u * 1.3, y * 1.3, 59)
+        if low || r < 0.5 {
+            // Brick courses fade out with distance before they can shimmer.
+            let far = sat(1.4 - std.f32.abs(p.z - m.cam.z) / 26.0)
+            let row = y / 0.3
+            let joint = fr(row) < 0.16 || fr(u / 0.8 + 0.5 * (std.f32.floor(row) - 2.0 * std.f32.floor(row * 0.5))) < 0.06
+            if joint { k *= 1.0 - 0.34 * far }
+            // Lintel above, lit sill below.
+            let open = fx > mxg - 0.05 && fx < 1.05 - mxg && gy > 0.0 && tall - y > 1.1
+            if open && fy > 0.13 && fy < 0.2 { k *= 1.9 }
+            if open && fy > 0.8 && fy < 0.87 { k *= 0.5 }
+        } else if fy < 0.07 { k *= 1.35 }
+        if tall - y < 0.75 { k *= if tall - y < 0.55 && tall - y > 0.42 { 0.45 } else { 1.5 } }
+        return sc(mul(base, lit), k)
+    }
+    let ix = std.f32.floor(gx).to_i32()
+    let iy = std.f32.floor(gy).to_i32()
+    let key = (if side { 0 } else { 5000 }) + ix * 131 + iy
+    let on = hash(seed, key, 54)
+    let floor_on = hash(seed, iy, 56)
+    let want: f32 = if floor_on > 0.82 { 0.8 } else { 0.3 }
+    if on < want {
+        let tone = hash(seed, key, 55)
+        let c = if tone < 0.66 { v(1.0, 0.6, 0.27) } else if tone < 0.9 { v(0.95, 0.85, 0.72) } else if tone < 0.95 { v(0.35, 0.75, 1.0) } else { v(1.0, 0.3, 0.75) }
+        // Brighter near the ceiling, with a dark sill or a blind.
+        let blind = if hash(seed, key, 57) > 0.6 && fy > 0.55 { 0.45 } else { 1.0 }
+        let bar = if std.f32.abs(fx - 0.5) < 0.022 { 0.35 } else { 1.0 }
+        return sc(c, (0.28 + 0.75 * fy) * blind * bar * (0.55 + 0.7 * hash(seed, key, 58)))
+    }
+    // Dark glass picks up the sky.
+    let q = sub(rd, sc(h.n, 2.0 * dot(rd, h.n)))
+    add(sc(lit, 0.03), sc(mix(v(0.16, 0.05, 0.25), v(0.012, 0.01, 0.045), sat(q.y * 1.5 + 0.2)), 0.26))
+}
+
+fn train_paint(h: Hit, p: V, m: Moment, lit: V, tex: [u8]) -> V {
+    let y = p.y - h.lo.y
+    let x = p.x - h.lo.x
+    let steel = mul(v(0.46, 0.45, 0.54), lit)
+    if h.n.y > 0.5 {
+        let rib = if fr(p.x * 3.2) < 0.18 { 0.55 } else { 0.9 }
+        return sc(steel, rib)
+    }
+    let violet = v(0.62, 0.16, 1.0)
+    if std.f32.abs(h.n.z) > 0.5 {
+        let back = h.id == 0
+        let front = h.id == 10
+        // Destination sign, window, door, lights.
+        let edge = mn(x, 2.8 - x)
+        if back && y > 2.42 && y < 2.84 && x > 0.55 && x < 2.25 {
+            return sc(texture(tex, 11, (x - 0.55) / 1.7, 1.0 - (0.14 + 0.72 * (y - 2.42) / 0.42)), 2.0)
+        }
+        if (back || front) && y > 0.28 && y < 0.62 && edge > 0.14 && edge < 0.58 {
+            return if back { v(3.6, 0.02, 0.03) } else { v(4.5, 3.9, 3.0) }
+        }
+        if y > 1.25 && y < 2.3 {
+            let door = std.f32.abs(x - 1.4) < 0.42
+            let pane = (edge > 0.16 && edge < 0.86) || (door && std.f32.abs(x - 1.4) < 0.33)
+            if pane { return sc(v(1.0, 0.8, 0.56), 0.42 + 0.35 * (y - 1.25)) }
+        }
+        if y > 0.78 && y < 1.0 { return sc(violet, 0.9) }
+        if std.f32.abs(std.f32.abs(x - 1.4) - 0.45) < 0.025 && y < 2.4 { return sc(steel, 0.3) }
+        return sc(steel, 0.85)
+    }
+    let z = p.z - h.lo.z
+    if y > 0.72 && y < 0.98 { return sc(violet, 1.0) }
+    if y > 1.25 && y < 2.3 {
+        let f = fr(z / 1.8)
+        if f > 0.1 && f < 0.9 && z > 0.5 && z < 13.9 {
+            return sc(v(1.0, 0.8, 0.56), 0.55 + 0.45 * hash(h.id.to_i32(), std.f32.floor(z / 1.8).to_i32(), 80))
+        }
+    }
+    let rib = if fr(y * 9.0) < 0.3 && y < 1.2 { 0.6 } else { 1.0 }
+    sc(steel, rib)
+}
+
+fn surface(h: Hit, p: V, rd: V, m: Moment, tex: [u8]) -> V {
+    match h.m {
+        7 => {
+            if h.n.z < -0.5 {
+                let u = (p.x - h.lo.x) / 12.0
+                return sc(texture(tex, h.id, u, (h.hi.y - p.y) / 3.75), 1.25)
+            }
+            return sc(sign_color(h.id), 0.25)
+        }
+        8 => {
+            if h.n.z < -0.5 { return sc(texture(tex, h.id, (p.x - h.lo.x) / 4.8, (h.hi.y - p.y) / 1.5), 1.7) }
+            return sc(neon_color(h.id), 0.2)
+        }
+        6 => { return sc(WARM, 3.2) }
+        _ => {}
+    }
+    let lit = lights(p, h.n, m)
+    match h.m {
+        1 => {
+            let c = v(0.055, 0.05, 0.075)
+            let ax = std.f32.abs(p.x)
+            if ax > 9.3 { c = v(0.11, 0.1, 0.13) }
+            if std.f32.abs(ax - 5.9) < 0.07 && fr(p.z / 6.0) < 0.5 { c = v(0.5, 0.45, 0.3) }
+            mul(c, lit)
+        }
+        2 => if h.n.y > 0.5 { mul(v(0.09, 0.08, 0.14), lit) } else { wall(h, p, rd, m, lit) },
+        4 => {
+            if h.n.y < 0.5 { return sc(lit, 0.03) }
+            let f = fr(p.z / 0.8)
+            let tie = f < 0.56 && (std.f32.abs(std.f32.abs(p.x) - 2.05) < 1.6)
+            if tie { mul(sc(v(0.24, 0.15, 0.12), 0.7 + 0.6 * hash(std.f32.floor(p.z / 0.8).to_i32() % 360, if p.x > 0.0 { 1 } else { 0 }, 90)), lit) }
+            else if std.f32.abs(std.f32.abs(p.x) - 2.05) < 1.6 { sc(lit, 0.018) }
+            else { mul(v(0.13, 0.11, 0.15), lit) }
+        }
+        5 => {
+            let c = v(0.13, 0.11, 0.17)
+            if h.id == 2 {
+                if fr(p.z / 1.0) < 0.1 { c = sc(c, 1.7) }
+                // A light strip along the edge of the structure.
+                if h.n.y > 0.5 { return v(0.5, 0.12, 1.1) }
+            }
+            mul(c, lit)
+        }
+        12 => add(mul(v(0.5, 0.45, 0.55), lit), v(0.05, 0.02, 0.09)),
+        9 => train_paint(h, p, m, lit, tex),
+        10 => {
+            let south = h.id % 1000 >= 400
+            if h.id < 1000 && h.n.z < -0.5 {
+                let e = mn(p.x - h.lo.x, h.hi.x - p.x)
+                if e < 0.5 && p.y > 0.55 && p.y < 0.9 { return if south { v(5.0, 4.6, 3.8) } else { v(4.0, 0.06, 0.08) } }
+            }
+            if h.id > 1000 && h.n.y < 0.5 { return v(0.02, 0.018, 0.04) }
+            let k = hash(h.id.to_i32() % 1000, 0, 91)
+            let c = if k < 0.3 { v(0.55, 0.06, 0.1) } else if k < 0.6 { v(0.45, 0.42, 0.5) } else { v(0.06, 0.06, 0.1) }
+            mul(c, lit)
+        }
+        11 => mul(sc(v(0.28, 0.17, 0.12), if fr(std.f32.atan2(h.n.x, h.n.z) * 3.0) < 0.12 { 0.5 } else { 1.0 }), lit),
+        _ => sc(lit, 0.1),
+    }
+}
+
+// Light scattered by the mist along a ray (closed form for a point light).
+fn glow(ro: V, rd: V, t: f32, l: V, c: V, k: f32) -> V {
+    let q = sub(ro, l)
+    let b = dot(q, rd)
+    let d = std.f32.sqrt(mx(dot(q, q) - b * b, 0.0) + 0.05)
+    let s = (std.f32.atan((t + b) / d) - std.f32.atan(b / d)) / d
+    sc(c, s * k)
+}
+
+fn mist(ro: V, rd: V, t: f32, m: Moment) -> V {
+    let c = v(0.0, 0.0, 0.0)
+    let bay = std.f32.floor(ro.z / CZ).to_i32()
+    for i in 0..9u32 {
+        let b = bay + i.to_i32()
+        let z = b.to_f32() * CZ + 8.0
+        let k = wrap18(b)
+        let fade = 1.0 - i.to_f32() / 9.0
+        c = add(c, glow(ro, rd, t, v(-5.0, DECK + 3.0, z), WARM, 0.012 * fade))
+        c = add(c, glow(ro, rd, t, v(5.0, DECK + 3.0, z), WARM, 0.012 * fade))
+        if k % 3 == 1 {
+            let s = (k / 3).to_u32()
+            c = add(c, glow(ro, rd, t, v(0.0, 14.6, z - 1.0), sign_color(s), 0.03 * fade))
+            if s < 5 { c = add(c, glow(ro, rd, t, v(if s % 2 == 0 { 8.35 } else { -8.35 }, 10.7, z - 3.3), neon_color(6 + s), 0.035 * fade)) }
+        }
+    }
+    c = add(c, glow(ro, rd, t, v(1.1, DECK + 1.0, m.train - 0.1), v(1.0, 0.03, 0.05), 0.006))
+    c = add(c, glow(ro, rd, t, v(3.0, DECK + 1.0, m.train - 0.1), v(1.0, 0.03, 0.05), 0.006))
+    let o = m.other + LOOP * std.f32.ceil((ro.z - m.other) / LOOP)
+    c = add(c, glow(ro, rd, t, v(-2.05, DECK + 1.2, o - 0.3), v(1.0, 0.85, 0.65), 0.09 * sat((170.0 - (o - ro.z)) / 60.0) * step(3.0, 34.0, o - ro.z)))
+    c
+}
+
+fn radiance(ro: V, rd: V, m: Moment, tex: [u8]) -> V {
+    let h = trace(ro, rd, m)
+    if h.m == 0 { return add(sky(rd), mist(ro, rd, FAR, m)) }
+    let p = mad(ro, rd, h.t)
+    let c = surface(h, p, rd, m, tex)
+    // Mirror bounce: wet asphalt, train sides and glass towers.
+    let shine: f32 = 0.0
+    let n = h.n
+    if h.m == GROUND {
+        let wet = step(0.3, 0.7, fbm(p.x * 0.35 + 9.0, fr(p.z / LOOP) * LOOP * 0.16, 20))
+        let f = 1.0 - sat(0.0 - rd.y)
+        shine = (0.1 + 0.75 * f * f * f) * (0.35 + 0.65 * wet)
+        let b = 0.012 + 0.03 * (1.0 - wet)
+        n = norm(v((noise(p.x * 3.0, p.z * 3.0, 21) - 0.5) * b, 1.0, (noise(p.x * 3.0, p.z * 3.0, 22) - 0.5) * b * 3.0))
+    } else if h.m == TRAIN {
+        let f = 1.0 - sat(0.0 - dot(rd, n))
+        shine = if n.y > 0.5 { 0.0 } else { 0.06 + 0.4 * f * f * f }
+    } else if h.m == WALL && n.y < 0.5 && hash(h.id.to_i32(), 1, 50) > 0.7 && !low_block(h) {
+        let f = 1.0 - sat(0.0 - dot(rd, n))
+        shine = 0.03 + 0.25 * f * f * f * f
+    }
+    if shine > 0.05 {
+        let q = norm(sub(rd, sc(n, 2.0 * dot(rd, n))))
+        if std.f32.abs(q.x) < 0.0001 { q.x = 0.0001 }
+        if std.f32.abs(q.y) < 0.0001 { q.y = 0.0001 }
+        let o = mad(p, h.n, 0.02)
+        let g = trace(o, q, m)
+        let back = if g.m == 0 { sky(q) } else {
+            let s = surface(g, mad(o, q, g.t), q, m, tex)
+            haze(s, q, g.t)
+        }
+        c = add(sc(c, 1.0 - shine * 0.5), sc(back, shine))
+    }
+    add(haze(c, rd, h.t), mist(ro, rd, h.t, m))
+}
+
+// ------------------------------------------------------------------ frames
+
+fn tone(x: f32) -> f32 {
+    let y = mx(x * 1.12 - 0.004, 0.0)
+    sat((y * (2.51 * y + 0.03)) / (y * (2.43 * y + 0.59) + 0.14))
+}
+
+fn blur(mut a: Vec<f32>, w: u64, h: u64, radius: u64, sigma: f32) {
+    let k: Vec<f32> = []
+    let total: f32 = 0.0
+    for i in 0..=radius {
+        let x = i.to_f32() / sigma
+        let g = std.f32.exp(-0.5 * x * x)
+        total += if i == 0 { g } else { 2.0 * g }
+        k.push(g)
+    }
+    for pass in 0..2u32 {
+        let src = a.clone()
+        for y in 0..h { for x in 0..w { for c in 0..3u64 {
+            let s = src[(y * w + x) * 3 + c] * k[0]
+            for i in 1..=radius {
+                let (x0, x1, y0, y1) = if pass == 0 {
+                    (if x >= i { x - i } else { 0 }, std.num.min(x + i, w - 1), y, y)
+                } else {
+                    (x, x, if y >= i { y - i } else { 0 }, std.num.min(y + i, h - 1))
+                }
+                s += (src[(y0 * w + x0) * 3 + c] + src[(y1 * w + x1) * 3 + c]) * k[i]
+            }
+            a[(y * w + x) * 3 + c] = s / total
+        } } }
+    }
+}
+
+pub fn frame(w: u64, h: u64, spp: u64, index: u64, frames: u64, tex: [u8]) -> Vec<u8> {
+    let hdr = Vec.filled<f32>(w * h * 3, 0.0)
+    let side = std.f32.sqrt(spp.to_f32()).to_u64()
+    let aspect = h.to_f32() / w.to_f32()
+    // One camera position per sample, spread over half a frame: motion blur.
+    let when: Vec<Moment> = []
+    for s in 0..spp {
+        let f = (index.to_f32() + 0.5 * (s.to_f32() + 0.5) / spp.to_f32()) / frames.to_f32()
+        when.push(moment(f))
+    }
+    for y in 0..h { for x in 0..w {
+        let sum = v(0.0, 0.0, 0.0)
+        let turn = hash_u(x.to_i32(), y.to_i32(), 7).to_u64()
+        for s in 0..spp {
+            let jx = ((s % side).to_f32() + 0.5) / side.to_f32()
+            let jy = ((s / side).to_f32() + 0.5) / (spp / side).to_f32()
+            let m = when[(s * 7 + turn) % spp]
+            let px = ((x.to_f32() + jx) / w.to_f32() * 2.0 - 1.0) * 0.74
+            let py = (1.0 - (y.to_f32() + jy) / h.to_f32() * 2.0) * 0.74 * aspect
+            let rd = norm(add(m.fwd, add(sc(m.right, px), sc(m.up, py))))
+            if std.f32.abs(rd.x) < 0.00001 { rd.x = 0.00001 }
+            if std.f32.abs(rd.y) < 0.00001 { rd.y = 0.00001 }
+            let c = radiance(m.cam, rd, m, tex)
+            sum = add(sum, v(mn(c.x, 6.0), mn(c.y, 6.0), mn(c.z, 6.0)))
+        }
+        let i = (y * w + x) * 3
+        hdr[i] = sum.x / spp.to_f32()
+        hdr[i + 1] = sum.y / spp.to_f32()
+        hdr[i + 2] = sum.z / spp.to_f32()
+    } }
+
+    // Bloom from a quarter-size copy of the bright parts.
+    let bw = w / 4
+    let bh = h / 4
+    let small = Vec.filled<f32>(bw * bh * 3, 0.0)
+    for y in 0..bh { for x in 0..bw { for c in 0..3u64 {
+        let s: f32 = 0.0
+        for j in 0..4u64 { for i in 0..4u64 { s += mx(hdr[((y * 4 + j) * w + x * 4 + i) * 3 + c] - 0.55, 0.0) } }
+        small[(y * bw + x) * 3 + c] = s / 16.0
+    } } }
+    let wide = small.clone()
+    blur(mut small, bw, bh, w / 200 + 1, w.to_f32() / 520.0)
+    blur(mut wide, bw, bh, w / 36 + 1, w.to_f32() / 90.0)
+
+    let out = Vec.with_capacity<u8>(w * h * 3)
+    for y in 0..h { for x in 0..w {
+        let u = x.to_f32() / w.to_f32() - 0.5
+        let q = y.to_f32() / h.to_f32() - 0.5
+        let shade = 1.0 - 0.75 * (u * u + q * q)
+        let fx = mx((x.to_f32() + 0.5) / 4.0 - 0.5, 0.0)
+        let fy = mx((y.to_f32() + 0.5) / 4.0 - 0.5, 0.0)
+        let x0 = std.num.min(fx.to_u64(), bw - 2)
+        let y0 = std.num.min(fy.to_u64(), bh - 2)
+        let tx = mn(fx - x0.to_f32(), 1.0)
+        let ty = mn(fy - y0.to_f32(), 1.0)
+        let rgb: [f32; 3] = [0.0, 0.0, 0.0]
+        for c in 0..3u64 {
+            let a = (y0 * bw + x0) * 3 + c
+            let b = a + bw * 3
+            let near = (small[a] * (1.0 - tx) + small[a + 3] * tx) * (1.0 - ty) + (small[b] * (1.0 - tx) + small[b + 3] * tx) * ty
+            let far = (wide[a] * (1.0 - tx) + wide[a + 3] * tx) * (1.0 - ty) + (wide[b] * (1.0 - tx) + wide[b + 3] * tx) * ty
+            rgb[c] = tone((hdr[(y * w + x) * 3 + c] + near * 0.25 + far * 0.3) * shade)
+        }
+        let e = overlay(v(rgb[0], rgb[1], rgb[2]), (x.to_f32() + 0.5) / w.to_f32() * 2.0, (y.to_f32() + 0.5) / h.to_f32(), 6.0 * index.to_f32() / frames.to_f32())
+        out.push((std.f32.pow(e.x, 1.0 / 2.2) * 255.0 + 0.5).to_u8())
+        out.push((std.f32.pow(e.y, 1.0 / 2.2) * 255.0 + 0.5).to_u8())
+        out.push((std.f32.pow(e.z, 1.0 / 2.2) * 255.0 + 0.5).to_u8())
+    } }
+    out
+}
+
+// A small line map, drawn flat over the picture, shows which stop is next.
+fn overlay(under: V, x: f32, y: f32, u: f32) -> V {
+    // x and y run 0..2 and 0..1 on a 2:1 picture.
+    let c = v(under.x, under.y, under.z)
+    let at = (x - 1.41) / 0.098
+    let dy = (y - 0.925) / 0.098
+    if at < -0.7 || at > 5.7 || std.f32.abs(dy) > 0.4 { return c }
+    let px: f32 = 0.014
+    let dim = mx(1.0 - dy * dy * 9.0, 0.0) * step(-0.7, -0.2, at) * step(5.7, 5.2, at)
+    c = mix(c, v(0.012, 0.008, 0.03), dim * 0.7)
+    let ends = step(-0.5, -0.1, at) * step(5.5, 5.1, at)
+    let rail = step(0.035 + px, 0.035 - px, std.f32.abs(dy)) * ends
+    c = mix(c, if at > 4.0 { v(0.9, 0.0, 0.03) } else { v(0.4, 0.09, 0.95) }, rail)
+    let n = std.f32.clamp(std.f32.floor(at + 0.5), 0.0, 5.0)
+    let d = std.f32.sqrt((at - n) * (at - n) + dy * dy)
+    c = mix(c, v(1.0, 1.0, 1.0), step(0.13 + px, 0.13 - px, d))
+    c = mix(c, v(0.03, 0.02, 0.07), step(0.07 + px, 0.07 - px, d))
+    let run = if u > 5.5 { u - 6.0 } else { u }
+    let e = std.f32.sqrt((at - run) * (at - run) + dy * dy)
+    let on = step(-0.5, -0.25, run) * step(5.5, 5.25, run)
+    c = mix(c, v(0.1, 0.75, 1.0), step(0.2 + px, 0.2 - px, e) * on)
+    mix(c, v(1.0, 1.0, 1.0), step(0.09 + px, 0.09 - px, e) * on)
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        let a = std.os.args()
+        if a.len() != 8 {
+            std.sys.Stdio.eprintln("usage: hecz_line WIDTH HEIGHT SAMPLES FRAMES FIRST STEP SIGNS OUT_DIR")
+            return
+        }
+        let w = std.num.parse_u64(a[0])?
+        let h = std.num.parse_u64(a[1])?
+        let spp = std.num.parse_u64(a[2])?
+        let frames = std.num.parse_u64(a[3])?
+        let i = std.num.parse_u64(a[4])?
+        let by = std.num.parse_u64(a[5])?
+        let tex = std.sys.Fs.read(a[6])?
+        while i < frames {
+            let px = frame(w, h, spp, i, frames, tex)
+            let file = std.bytes.of_str("P6\n$w $h\n255\n")
+            for b in px { file.push(b) }
+            std.sys.Fs.write("${a[7]}/${10000 + i}.ppm", file)?
+            i += by
+        }
+    }
+}
+
+test "the ride ends one loop after it starts" {
+    let a = moment(0.0)
+    let b = moment(1.0)
+    assert std.f32.abs(b.cam.z - a.cam.z - LOOP) < 0.01
+    assert std.f32.abs(b.cam.x - a.cam.x) < 0.001
+    assert std.f32.abs(b.fwd.x - a.fwd.x) < 0.001
+}
+
+test "the camera stays above the train and under the signs" {
+    for i in 0..600u64 {
+        let m = moment(i.to_f32() / 600.0)
+        assert m.cam.y > DECK + 3.9 && m.cam.y < 12.7
+        assert std.f32.abs(m.cam.x) < 4.7
+    }
+}
+
+test "no building ever covers one of the four stars" {
+    for f in 0..144u64 {
+        let m = moment(f.to_f32() / 144.0)
+        for i in 0..4u32 {
+            let (a, e) = star_at(i)
+            for k in 0..6u32 {
+                let g = k.to_f32() * PI / 3.0
+                let y = e + STAR * std.f32.cos(g)
+                let b = a + STAR * std.f32.sin(g)
+                let flat = std.f32.sqrt(1.0 - y * y)
+                let h = trace(m.cam, v(flat * std.f32.sin(b) + 0.00001, y, flat * std.f32.cos(b)), m)
+                assert h.m != WALL && h.m != TANK
+            }
+        }
+    }
+}
