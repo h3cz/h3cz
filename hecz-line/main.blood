@@ -86,7 +86,7 @@ const TANK: u32 = 11
 const RAIL: u32 = 12
 
 @derive(Copy)
-pub struct Moment { cam: V, right: V, up: V, fwd: V, train: f32, other: f32, north: f32, south: f32, t: f32 }
+pub struct Moment { cam: V, right: V, up: V, fwd: V, train: f32, other: f32, north: f32, south: f32 }
 
 @derive(Copy)
 pub struct Hit { t: f32, n: V, m: u32, id: u32, lo: V, hi: V }
@@ -107,7 +107,7 @@ pub fn moment(t: f32) -> Moment {
     let right = norm(cross(v(roll, 1.0, 0.0), fwd))
     let up = cross(fwd, right)
     Moment {
-        cam, right, up, fwd, t,
+        cam, right, up, fwd,
         train: z + 13.0 + 1.2 * std.f32.sin(w * 3.0),
         other: 250.0 - LOOP * t,
         north: 2.0 * LOOP * t,
@@ -157,12 +157,12 @@ fn face(p: V, lo: V, hi: V, rd: V) -> V {
 // Buildings: one per grid cell. Low brick blocks face the tracks and towers
 // rise behind them. Some get a setback, some a rooftop water tank.
 fn height(col: i32, iz: i32) -> f32 {
-    let side: i32 = if col < 0 { -1 } else { 1 }
     let row = if col < 0 { -1 - col } else { col }
     let r = hash(col, iz, 1)
     if row == 1 { if hash(col, iz, 9) < 0.1 { 5.0 } else { 11.0 + 11.0 * r } }
-    else if row == 2 { 17.0 + 24.0 * r + (side.to_f32()) }
-    else { 22.0 + 62.0 * r * r }
+    else if row == 2 { 16.0 + 15.0 * r }
+    else if row < 5 { 20.0 + 24.0 * r }
+    else { 24.0 + 50.0 * r * r }
 }
 
 fn city(mut h: Hit, ro: V, rd: V, inv: V) {
@@ -193,7 +193,7 @@ fn city(mut h: Hit, ro: V, rd: V, inv: V) {
                 let hi = v(x0 + CX - front, tall, z0 + CZ - gap)
                 try_box(mut h, ro, inv, lo, hi, WALL, id)
                 if row > 1 && hash(ix, k, 3) > 0.45 {
-                    let more = 5.0 + 9.0 * hash(ix, k, 4)
+                    let more = 4.0 + 5.0 * hash(ix, k, 4)
                     try_box(mut h, ro, inv, v(lo.x + 2.0, tall, lo.z + 2.6), v(hi.x - 2.0, tall + more, hi.z - 2.6), WALL, id + 1)
                 } else if row == 1 && hash(ix, k, 5) > 0.5 {
                     tank(mut h, ro, rd, v(x0 + CX * 0.5, tall + 1.3, z0 + 4.0 + 8.0 * hash(ix, k, 6)))
@@ -418,7 +418,7 @@ fn lights(p: V, n: V, m: Moment) -> V {
         let g2: V = if hash(k, 1, 31) > 0.5 { v(1.0, 0.25, 0.65) } else { v(0.2, 0.6, 1.0) }
         c = add(c, point(p, n, v(-10.2, 2.2, z + 2.0), g2, 5.0))
     }
-    // Cabin light spills from the side of both trains.
+    // Cabin light and the lamps of our train.
     let tz = std.f32.clamp(p.z, m.train, m.train + 60.0)
     c = add(c, point(p, n, v(2.05, DECK + 2.0, tz), v(0.8, 0.6, 1.0), 2.6))
     c = add(c, point(p, n, v(2.05, DECK + 1.2, m.train - 1.0), v(1.0, 0.03, 0.05), 1.1))
@@ -486,6 +486,13 @@ fn skyline(a: f32, e: f32) -> V {
     c
 }
 
+const STAR: f32 = 0.036
+// Where star i sits: angle left or right of straight ahead, and height.
+fn star_at(i: u32) -> (f32, f32) {
+    let k = i.to_f32() - 1.5
+    (k * 0.076, 0.296 - 0.009 * k * k)
+}
+
 fn sky(rd: V) -> V {
     let e = rd.y
     let a = std.f32.atan2(rd.x, rd.z)
@@ -499,9 +506,10 @@ fn sky(rd: V) -> V {
         if s.z >= 0.0 { c = mix(s, c, 0.12) }
         // The four stars of the Chicago flag.
         for i in 0..4u32 {
-            let u = a - (i.to_f32() - 1.5) * 0.08
-            let w = e - (0.292 - 0.012 * (i.to_f32() - 1.5) * (i.to_f32() - 1.5))
-            let d = star(u, w, 0.036)
+            let (sa, se) = star_at(i)
+            let u = a - sa
+            let w = e - se
+            let d = star(u, w, STAR)
             if d < 0.0 { c = mix(c, sc(v(1.0, 0.012, 0.03), facet(u, w)), sat(0.0 - d * 45.0)) }
             let q = (u * u + w * w) / 0.0016
             c = mad(c, v(0.7, 0.01, 0.04), 0.1 / (0.7 + q))
@@ -537,6 +545,9 @@ fn texel(tex: [u8], i: u64) -> V {
 
 // ---------------------------------------------------------------- surfaces
 
+// The brick blocks right beside the tracks.
+fn low_block(h: Hit) -> bool { h.lo.y < 1.0 && std.f32.abs(h.lo.x + h.hi.x) < 34.0 }
+
 fn wall(h: Hit, p: V, rd: V, m: Moment, lit: V) -> V {
     let seed = h.id.to_i32()
     let r = hash(seed, 1, 50)
@@ -545,7 +556,7 @@ fn wall(h: Hit, p: V, rd: V, m: Moment, lit: V) -> V {
     let wide = if side { h.hi.z - h.lo.z } else { h.hi.x - h.lo.x }
     let y = p.y - h.lo.y
     let tall = h.hi.y - h.lo.y
-    let low = h.lo.y < 1.0 && std.f32.abs(h.lo.x + h.hi.x) < 34.0
+    let low = low_block(h)
     let base = if r < 0.35 { v(0.2, 0.1, 0.15) } else if r < 0.7 { v(0.1, 0.07, 0.2) } else { v(0.07, 0.09, 0.2) }
     if low { base = mix(base, v(0.3, 0.13, 0.13), 0.55) }
 
@@ -700,7 +711,6 @@ fn surface(h: Hit, p: V, rd: V, m: Moment, tex: [u8]) -> V {
         9 => train_paint(h, p, m, lit, tex),
         10 => {
             let south = h.id % 1000 >= 400
-            let z = p.z - h.lo.z
             if h.id < 1000 && h.n.z < -0.5 {
                 let e = mn(p.x - h.lo.x, h.hi.x - p.x)
                 if e < 0.5 && p.y > 0.55 && p.y < 0.9 { return if south { v(5.0, 4.6, 3.8) } else { v(4.0, 0.06, 0.08) } }
@@ -708,7 +718,6 @@ fn surface(h: Hit, p: V, rd: V, m: Moment, tex: [u8]) -> V {
             if h.id > 1000 && h.n.y < 0.5 { return v(0.02, 0.018, 0.04) }
             let k = hash(h.id.to_i32() % 1000, 0, 91)
             let c = if k < 0.3 { v(0.55, 0.06, 0.1) } else if k < 0.6 { v(0.45, 0.42, 0.5) } else { v(0.06, 0.06, 0.1) }
-            if z < 0.0 { return c }
             mul(c, lit)
         }
         11 => mul(sc(v(0.28, 0.17, 0.12), if fr(std.f32.atan2(h.n.x, h.n.z) * 3.0) < 0.12 { 0.5 } else { 1.0 }), lit),
@@ -744,7 +753,7 @@ fn mist(ro: V, rd: V, t: f32, m: Moment) -> V {
     c = add(c, glow(ro, rd, t, v(1.1, DECK + 1.0, m.train - 0.1), v(1.0, 0.03, 0.05), 0.006))
     c = add(c, glow(ro, rd, t, v(3.0, DECK + 1.0, m.train - 0.1), v(1.0, 0.03, 0.05), 0.006))
     let o = m.other + LOOP * std.f32.ceil((ro.z - m.other) / LOOP)
-    c = add(c, glow(ro, rd, t, v(-2.05, DECK + 1.2, o - 0.3), v(1.0, 0.85, 0.65), 0.09 * sat((170.0 - (o - ro.z)) / 60.0)))
+    c = add(c, glow(ro, rd, t, v(-2.05, DECK + 1.2, o - 0.3), v(1.0, 0.85, 0.65), 0.09 * sat((170.0 - (o - ro.z)) / 60.0) * step(3.0, 34.0, o - ro.z)))
     c
 }
 
@@ -753,7 +762,7 @@ fn radiance(ro: V, rd: V, m: Moment, tex: [u8]) -> V {
     if h.m == 0 { return add(sky(rd), mist(ro, rd, FAR, m)) }
     let p = mad(ro, rd, h.t)
     let c = surface(h, p, rd, m, tex)
-    // Mirror bounce: wet asphalt, train roof and steel.
+    // Mirror bounce: wet asphalt, train sides and glass towers.
     let shine: f32 = 0.0
     let n = h.n
     if h.m == GROUND {
@@ -765,7 +774,7 @@ fn radiance(ro: V, rd: V, m: Moment, tex: [u8]) -> V {
     } else if h.m == TRAIN {
         let f = 1.0 - sat(0.0 - dot(rd, n))
         shine = if n.y > 0.5 { 0.0 } else { 0.06 + 0.4 * f * f * f }
-    } else if h.m == WALL && n.y < 0.5 && hash(h.id.to_i32(), 1, 50) > 0.7 {
+    } else if h.m == WALL && n.y < 0.5 && hash(h.id.to_i32(), 1, 50) > 0.7 && !low_block(h) {
         let f = 1.0 - sat(0.0 - dot(rd, n))
         shine = 0.03 + 0.25 * f * f * f * f
     }
@@ -949,5 +958,22 @@ test "the camera stays above the train and under the signs" {
         let m = moment(i.to_f32() / 600.0)
         assert m.cam.y > DECK + 3.9 && m.cam.y < 12.7
         assert std.f32.abs(m.cam.x) < 4.7
+    }
+}
+
+test "no building ever covers one of the four stars" {
+    for f in 0..144u64 {
+        let m = moment(f.to_f32() / 144.0)
+        for i in 0..4u32 {
+            let (a, e) = star_at(i)
+            for k in 0..6u32 {
+                let g = k.to_f32() * PI / 3.0
+                let y = e + STAR * std.f32.cos(g)
+                let b = a + STAR * std.f32.sin(g)
+                let flat = std.f32.sqrt(1.0 - y * y)
+                let h = trace(m.cam, v(flat * std.f32.sin(b) + 0.00001, y, flat * std.f32.cos(b)), m)
+                assert h.m != WALL && h.m != TANK
+            }
+        }
     }
 }

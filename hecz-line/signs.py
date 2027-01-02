@@ -1,7 +1,8 @@
 # Draws the sign faces. Output: signs.rgb, 12 textures of 1024x320 RGB.
+import os
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 W,H=1024,320
-F="C:/Windows/Fonts/arialbd.ttf"
+F=os.environ.get("SIGN_FONT","arialbd.ttf")
 def font(t,size,maxw):
     while True:
         f=ImageFont.truetype(F,size)
@@ -36,6 +37,3 @@ T=[station("Flashing ROMs","on my old HTC",P),station("Guest services","and sale
 d0=Image.new("RGB",(W,H),(8,6,10)); d=ImageDraw.Draw(d0)
 d.text((W/2,H/2),"HECZ LINE",font=font("HECZ LINE",190,W-60),fill=(255,176,60),anchor="mm"); T.append(d0)
 open("signs.rgb","wb").write(b"".join(t.tobytes() for t in T))
-s=Image.new("RGB",(W*3//2,H*4//2))
-for i,t in enumerate(T): s.paste(t.resize((W//2,H//2)),((i%3)*W//2,(i//3)*H//2))
-s.save("signs.png"); print(len(T))
