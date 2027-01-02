@@ -1,0 +1,5 @@
+Package {
+    name: "hecz_line"
+    version: "0.1.0"
+    entry: "hecz_line.main"
+}

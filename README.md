@@ -11,7 +11,13 @@ I've been poking at tech since I was a kid flashing custom ROMs on my old HTC. I
 [hecz.dev](https://hecz.dev) · [About me](https://hecz.dev/about) · [Blog](https://hecz.dev/blog) · [LinkedIn](https://www.linkedin.com/in/h3cz/) · [im@hecz.dev](mailto:im@hecz.dev)
 
 <p align="center">
-  <a href="https://hecz.dev/about"><img src="./assets/hecz-line.svg" alt="Train map of my path. Stops: flashing ROMs on my old HTC, guest services and sales leadership, Per Scholas, Security+, and now IT technician at Hornblower. Next stop: CySA+ or Azure. Side quest line: smart glasses, arcade, AI chat, homelab, sleep audio." width="100%" /></a>
+  <a href="https://hecz.dev/about">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="./assets/hecz-line-still.webp" />
+      <img src="./assets/hecz-line.webp" alt="A 3D ride behind an elevated train through Chicago at night, under four red stars. Station signs pass overhead: flashing ROMs on my old HTC, guest services and sales leadership, Per Scholas, Security+, and now IT technician at Hornblower. Next stop: CySA+ or Azure. Neon signs along the way: smart glasses, arcade, AI chat, homelab, sleep audio." width="100%" />
+    </picture>
+  </a><br>
+  <sub>Every frame is ray traced by <a href="./hecz-line/main.blood">a small renderer</a> written in <a href="https://blood-lang.org">Blood</a>.</sub>
 </p>
 
 ## Now playing: Night Shift
